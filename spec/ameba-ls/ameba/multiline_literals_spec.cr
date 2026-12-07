@@ -22,6 +22,26 @@ describe AmebaLS::MultilineLiterals do
         .should eq(Set{2})
     end
 
+    it "skips the lines of the code interpolated within a string" do
+      AmebaLS::MultilineLiterals.lines_in(%(puts "a\n\#{\n  pp 1,\n    2\n} b\n c"\n))
+        .should eq(Set{2, 5, 6})
+    end
+
+    it "skips the lines of the code interpolated within a heredoc" do
+      AmebaLS::MultilineLiterals.lines_in("x = <<-TXT\n  a\n  \#{\n    pp 1\n  }\n  TXT\n")
+        .should eq(Set{2, 3, 5, 6})
+    end
+
+    it "finds the line an interpolated expression starts at after the literal" do
+      AmebaLS::MultilineLiterals.lines_in(%(puts "a\nb \#{pp 1}"\n))
+        .should eq(Set{2})
+    end
+
+    it "finds the lines of a literal nested within the interpolated code" do
+      AmebaLS::MultilineLiterals.lines_in(%(puts "\#{\n  foo("a\n  b")\n}"\n))
+        .should eq(Set{3, 4})
+    end
+
     it "finds lines of a percent array" do
       AmebaLS::MultilineLiterals.lines_in("x = %w[\n  a\n  b\n]\ny = %i[\n  a\n]\n")
         .should eq(Set{2, 3, 4, 6, 7})

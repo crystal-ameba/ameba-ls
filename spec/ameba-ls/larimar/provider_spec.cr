@@ -1386,6 +1386,20 @@ describe AmebaLS::Provider do
       harness.provider.resolve_code_action(action, nil).should be_nil
     end
 
+    it "is offered within the code interpolated in a string" do
+      harness = ProviderHarness.new
+      document = harness.open(%(puts "\#{\n  pp 1\n}"\n))
+
+      action = harness.actions(document, lsp_range(1, 2, 1, 4))
+        .find!(&.title.==("Ignore Lint/DebugCalls"))
+
+      document.update_whole(apply_edits(document, harness.resolve(action)))
+      harness.provider.on_save(document)
+
+      document.to_s.should eq(%(puts "\#{\n  # ameba:disable Lint/DebugCalls\n  pp 1\n}"\n))
+      harness.rule_names.should_not contain("Lint/DebugCalls")
+    end
+
     it "is offered on the line a literal starts at" do
       harness = ProviderHarness.new
       document = harness.document("x = <<-TXT\n  hello\n  TXT\nputs x\n")
