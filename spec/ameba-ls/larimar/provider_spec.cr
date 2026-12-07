@@ -1416,6 +1416,43 @@ describe AmebaLS::Provider do
       JSON.parse(harness.fix_all_action(document).to_json)["kind"].should eq("source.fixAll")
     end
 
+    it "is offered after an unsaved edit, when the issues to fix are the ones of the rules disabled on change" do
+      harness = ProviderHarness.new
+      document = harness.open("puts 1\n")
+      document.update_whole("puts 1 \n")
+      harness.provider.on_change(document)
+
+      harness.rule_names.should be_empty
+      harness.actions(document).map(&.kind)
+        .should contain(LSProtocol::CodeActionKind::SourceFixAll)
+    end
+
+    it "fixes the issues of the rules disabled on change, after an unsaved edit" do
+      harness = ProviderHarness.new
+      document = harness.open("puts 1\n")
+      document.update_whole("pp 1 \n\n")
+      harness.provider.on_change(document)
+
+      resolved = harness.resolve(harness.fix_all_action(document))
+
+      # `Lint/Formatting` replaces the whole document, fixing the rest at once.
+      resolved.diagnostics.should_not(be_nil).map(&.code)
+        .should eq(["Lint/Formatting"])
+      apply_edits(document, resolved).should eq("pp 1\n")
+    end
+
+    it "isn't offered after a save, when nothing can be corrected" do
+      harness = ProviderHarness.new
+      document = harness.open("puts 1\n")
+      document.update_whole("puts 1 \n")
+      harness.provider.on_change(document)
+      document.update_whole("puts 2\n")
+      harness.provider.on_save(document)
+
+      harness.actions(document).map(&.kind)
+        .should_not contain(LSProtocol::CodeActionKind::SourceFixAll)
+    end
+
     it "isn't offered when nothing can be corrected" do
       harness = ProviderHarness.new
       document = harness.document("foo\n")
