@@ -28,6 +28,38 @@ module Ameba::Rule::AmebaLSSpec
   end
 end
 
+private def initialize_client(harness, capabilities)
+  harness.controller.on_init(LSProtocol::InitializeParams.from_json({
+    processId:    nil,
+    rootUri:      nil,
+    capabilities: capabilities,
+  }.to_json))
+end
+
+private def watched_files_notification(*uris)
+  LSProtocol::DidChangeWatchedFilesNotification.from_json({
+    jsonrpc: "2.0",
+    method:  "workspace/didChangeWatchedFiles",
+    params:  {changes: uris.map { |uri| {uri: uri.to_s, type: 2} }},
+  }.to_json)
+end
+
+private def registrations(harness)
+  harness.published.select(&.["method"]?.==("client/registerCapability"))
+end
+
+# Returns the paths of the config files the client was asked to watch with relative patterns.
+private def watched_configs(harness)
+  registrations(harness).flat_map do |request|
+    request["params"]["registrations"].as_a.flat_map do |registration|
+      registration["registerOptions"]["watchers"].as_a.map do |watcher|
+        pattern = watcher["globPattern"]
+        URI.parse(pattern["baseUri"].as_s).file_path?.should_not(be_nil) / pattern["pattern"].as_s
+      end
+    end
+  end.to_set
+end
+
 private def published_codes(harness)
   harness.published.last["params"]["diagnostics"].as_a.map(&.["code"].as_s)
 end
@@ -358,6 +390,202 @@ describe AmebaLS::Provider do
 
           harness.rule_names(uri).should eq(["Lint/DebugCalls"])
         end
+      end
+    end
+  end
+
+  describe "config watching" do
+    it "asks the client to watch config files, if it's able to register watchers" do
+      harness = ProviderHarness.new
+      initialize_client(harness, {workspace: {didChangeWatchedFiles: {dynamicRegistration: true}}})
+
+      harness.provider.when_ready
+
+      request = harness.published.last
+      request["method"].should eq("client/registerCapability")
+      registration = request["params"]["registrations"][0]
+      registration["method"].should eq("workspace/didChangeWatchedFiles")
+      registration["registerOptions"]["watchers"][0]["globPattern"].should eq("**/.ameba.yml")
+    end
+
+    it "asks a client supporting relative patterns to watch the global config files" do
+      harness = ProviderHarness.new
+      initialize_client(harness, {workspace: {didChangeWatchedFiles: {dynamicRegistration: true, relativePatternSupport: true}}})
+
+      harness.provider.when_ready
+
+      watched_configs(harness).should eq(
+        Ameba::Config::Loader::DEFAULT_PATHS.to_a.map(&.expand(home: true)).to_set
+      )
+    end
+
+    it "asks a client supporting relative patterns to watch the directories of a document, including the ones outside of the workspace" do
+      with_workspace do |uri|
+        harness = ProviderHarness.new
+        initialize_client(harness, {workspace: {didChangeWatchedFiles: {dynamicRegistration: true, relativePatternSupport: true}}})
+
+        harness.open("pp 1\n", uri)
+
+        watched_configs(harness).should eq(
+          uri.file_path?.should_not(be_nil).parents.map(&./(".ameba.yml")).to_set
+        )
+      end
+    end
+
+    it "asks to watch each directory only once" do
+      with_workspace do |uri|
+        harness = ProviderHarness.new
+        initialize_client(harness, {workspace: {didChangeWatchedFiles: {dynamicRegistration: true, relativePatternSupport: true}}})
+
+        document = harness.open("pp 1\n", uri)
+        published_count = harness.published.size
+
+        harness.provider.on_save(document)
+        harness.open("pp 2\n", (Path[uri.path].parent / "other.cr").to_uri)
+
+        harness.published[published_count..]
+          .none?(&.["method"]?.==("client/registerCapability"))
+          .should be_true
+      end
+    end
+
+    it "gives each registration an ID of its own" do
+      with_workspace do |uri|
+        harness = ProviderHarness.new
+        initialize_client(harness, {workspace: {didChangeWatchedFiles: {dynamicRegistration: true, relativePatternSupport: true}}})
+
+        harness.provider.when_ready
+        harness.open("pp 1\n", uri)
+
+        ids = registrations(harness).map(&.["params"]["registrations"][0]["id"])
+        ids.size.should eq(2)
+        ids.uniq.size.should eq(2)
+      end
+    end
+
+    it "doesn't ask to watch the directories of a document without an absolute path" do
+      harness = ProviderHarness.new
+      initialize_client(harness, {workspace: {didChangeWatchedFiles: {dynamicRegistration: true, relativePatternSupport: true}}})
+
+      harness.open("pp 1\n", URI.parse("file:subject.cr"))
+
+      registrations(harness).should be_empty
+      harness.rule_names(URI.parse("file:subject.cr")).should eq(["Lint/DebugCalls"])
+    end
+
+    it "doesn't ask to watch the directories of a document a client unable to use relative patterns" do
+      with_workspace do |uri|
+        harness = ProviderHarness.new
+        initialize_client(harness, {workspace: {didChangeWatchedFiles: {dynamicRegistration: true}}})
+
+        harness.open("pp 1\n", uri)
+
+        registrations(harness).should be_empty
+      end
+    end
+
+    it "doesn't ask a client unable to register watchers" do
+      harness = ProviderHarness.new
+      initialize_client(harness, {workspace: {didChangeWatchedFiles: {dynamicRegistration: false}}})
+
+      harness.provider.when_ready
+
+      harness.published.should be_empty
+    end
+
+    it "analyses the open documents again once a config file changes" do
+      with_workspace do |uri|
+        harness = ProviderHarness.new
+        harness.open("pp 1\n", uri)
+        harness.rule_names(uri).should eq(["Lint/DebugCalls"])
+
+        config_path = Path[uri.path].parent / ".ameba.yml"
+        File.write(config_path, "Lint/DebugCalls:\n  Enabled: false\n")
+        harness.controller.on_notification(watched_files_notification(config_path.to_uri))
+
+        harness.rule_names(uri).should be_empty
+        published_codes(harness).should be_empty
+      end
+    end
+
+    it "analyses the rest of the open documents once one of them fails" do
+      with_workspace do |uri|
+        failing_root = Path[uri.path].parent / "failing"
+        Dir.mkdir_p(failing_root)
+        File.write(failing_root / ".ameba.yml", "AmebaLSSpec/Raising:\n  Enabled: true\n")
+
+        harness = ProviderHarness.new
+        # Registered first, so it gets analysed first.
+        harness.document("pp 1\n", (failing_root / "subject.cr").to_uri)
+        harness.open("pp 1\n", uri)
+        harness.rule_names(uri).should eq(["Lint/DebugCalls"])
+
+        config_path = Path[uri.path].parent / ".ameba.yml"
+        File.write(config_path, "Lint/DebugCalls:\n  Enabled: false\n")
+        harness.controller.on_notification(watched_files_notification(config_path.to_uri))
+
+        harness.rule_names(uri).should be_empty
+      end
+    end
+
+    it "analyses the open documents again once a global config file changes" do
+      with_workspace do |uri|
+        harness = ProviderHarness.new
+        harness.open("pp 1\n", uri)
+        published_count = harness.published.size
+
+        global_config_path = Ameba::Config::Loader::DEFAULT_PATHS.last.expand(home: true)
+        global_config_path.basename.should_not eq(".ameba.yml")
+        harness.controller.on_notification(watched_files_notification(global_config_path.to_uri))
+
+        harness.published.size.should be > published_count
+      end
+    end
+
+    it "analyses again the documents of the subdirectories of a changed config" do
+      with_workspace do |uri|
+        root = Path[uri.path].parent
+        Dir.mkdir_p(root / "src")
+
+        harness = ProviderHarness.new
+        document_uri = (root / "src" / "subject.cr").to_uri
+        harness.open("pp 1\n", document_uri)
+        harness.rule_names(document_uri).should eq(["Lint/DebugCalls"])
+
+        File.write(root / ".ameba.yml", "Lint/DebugCalls:\n  Enabled: false\n")
+        harness.controller.on_notification(watched_files_notification((root / ".ameba.yml").to_uri))
+
+        harness.rule_names(document_uri).should be_empty
+      end
+    end
+
+    it "doesn't analyse again the documents a changed config doesn't apply to" do
+      with_workspace do |uri|
+        root = Path[uri.path].parent
+        Dir.mkdir_p(root / "other")
+
+        harness = ProviderHarness.new
+        harness.open("pp 1\n", uri)
+        published_count = harness.published.size
+
+        harness.controller.on_notification(watched_files_notification(
+          (root / "other" / ".ameba.yml").to_uri,
+          (root.parent / "sibling" / ".ameba.yml").to_uri,
+        ))
+
+        harness.published.size.should eq(published_count)
+      end
+    end
+
+    it "ignores changes of other files" do
+      with_workspace do |uri|
+        harness = ProviderHarness.new
+        harness.open("pp 1\n", uri)
+        published_count = harness.published.size
+
+        harness.controller.on_notification(watched_files_notification((Path[uri.path].parent / "shard.yml").to_uri))
+
+        harness.published.size.should eq(published_count)
       end
     end
   end

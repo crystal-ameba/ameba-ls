@@ -1,9 +1,11 @@
+require "./config_watcher"
 require "./fix_edits"
 require "./ignore_edits"
 
 class AmebaLS::Provider < Larimar::Provider
   include Larimar::CodeActionProvider
 
+  include ConfigWatcher
   include FixEdits
   include IgnoreEdits
 
@@ -30,6 +32,22 @@ class AmebaLS::Provider < Larimar::Provider
   @config_errors = Hash(Path, String).new
   @config_errors_mutex = Mutex.new
 
+  # Analyses the open documents again, once a config file they might use has changed.
+  def on_config_change(config_paths : Array(Path)) : Nil
+    controller.documents.each do |document|
+      next unless (document_path = document.uri.file_path?)
+      next unless config_affects?(document_path, config_paths)
+
+      # The same way Larimar handles a change, unless the document got closed meanwhile.
+      document.mutex.write do
+        handle_ameba(document) if controller.document?(document.uri).same?(document)
+      end
+    rescue ex
+      # Shouldn't keep the rest of the documents from being analysed.
+      Log.error(exception: ex, &.emit("Failed to analyse a document", uri: document.uri.to_s))
+    end
+  end
+
   def on_open(document : Larimar::TextDocument) : Nil
     handle_ameba(document)
   end
@@ -50,15 +68,15 @@ class AmebaLS::Provider < Larimar::Provider
   end
 
   private def handle_ameba(document : Larimar::TextDocument, disabled_rules = nil) : Nil
-    # Other schemes (`untitled:`, `git:`) have no meaningful path on disk.
-    return unless document.uri.scheme == "file"
+    return unless (document_path = document.uri.file_path?)
 
     # Whatever happens below, the previous issues no longer match the document.
     @diagnostics_mutex.synchronize do
       @diagnostics.delete(document.uri)
     end
 
-    document_path = Path[URI.decode(document.uri.path)]
+    watch_configs_of(document_path)
+
     root = project_root(document_path)
     config = load_config(root)
 
@@ -84,8 +102,10 @@ class AmebaLS::Provider < Larimar::Provider
     if disabled_rules
       # Excluding instead of disabling, since `Lint/UnneededDisableDirective`
       # would otherwise report inline directives for these rules as unneeded.
+      # Ameba reads the excluded paths as POSIX ones, even on Windows.
+      excluded = Set{document_path.to_posix.to_s}
       config.rules.each do |rule|
-        rule.excluded = Set{source.path.to_s} if rule.name.in?(disabled_rules)
+        rule.excluded = excluded if rule.name.in?(disabled_rules)
       end
     end
 
