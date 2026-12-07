@@ -102,8 +102,10 @@ class AmebaLS::Provider < Larimar::Provider
     if disabled_rules
       # Excluding instead of disabling, since `Lint/UnneededDisableDirective`
       # would otherwise report inline directives for these rules as unneeded.
+      # Ameba reads the excluded paths as POSIX ones, even on Windows.
+      excluded = Set{Path[source.path].to_posix.to_s}
       config.rules.each do |rule|
-        rule.excluded = Set{source.path.to_s} if rule.name.in?(disabled_rules)
+        rule.excluded = excluded if rule.name.in?(disabled_rules)
       end
     end
 

@@ -54,7 +54,7 @@ private def watched_configs(harness)
     request["params"]["registrations"].as_a.flat_map do |registration|
       registration["registerOptions"]["watchers"].as_a.map do |watcher|
         pattern = watcher["globPattern"]
-        Path[URI.parse(pattern["baseUri"].as_s).path] / pattern["pattern"].as_s
+        URI.parse(pattern["baseUri"].as_s).file_path?.should_not(be_nil) / pattern["pattern"].as_s
       end
     end
   end.to_set
@@ -426,9 +426,8 @@ describe AmebaLS::Provider do
 
         harness.open("pp 1\n", uri)
 
-        directory = Path[uri.path].parent
         watched_configs(harness).should eq(
-          (directory.parents << directory).map(&./(".ameba.yml")).to_set
+          uri.file_path?.should_not(be_nil).parents.map(&./(".ameba.yml")).to_set
         )
       end
     end

@@ -70,7 +70,7 @@ module AmebaLS::ConfigWatcher
     register_config_watchers(paths.map do |path|
       LSProtocol::FileSystemWatcher.new(
         glob_pattern: LSProtocol::RelativePattern.new(
-          base_uri: path.parent.to_uri,
+          base_uri: path.parent.to_file_uri,
           pattern: path.basename,
         ),
       )
