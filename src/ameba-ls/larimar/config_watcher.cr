@@ -10,6 +10,9 @@ module AmebaLS::ConfigWatcher
   # The prefix of the IDs of the registrations watching config files for changes.
   CONFIG_WATCHER_ID = "ameba-ls/config-watcher"
 
+  # The config files Ameba falls back to, when there's none in the directories of a document.
+  GLOBAL_CONFIG_PATHS = Ameba::Config::Loader::DEFAULT_PATHS.to_a.map(&.expand(home: true))
+
   @watched_config_paths = Set(Path).new
   @watched_config_paths_mutex = Mutex.new
   @last_config_watcher_id = Atomic(Int32).new(0)
@@ -21,7 +24,7 @@ module AmebaLS::ConfigWatcher
     return unless (capabilities = watched_files_capabilities)
 
     if capabilities.relative_pattern_support
-      watch_config_paths(global_config_paths)
+      watch_config_paths(GLOBAL_CONFIG_PATHS)
     else
       register_config_watchers([
         LSProtocol::FileSystemWatcher.new(glob_pattern: "**/#{Ameba::Config::Loader::FILENAME}"),
@@ -31,10 +34,7 @@ module AmebaLS::ConfigWatcher
 
   def on_watched_files_change(changes : Array(LSProtocol::FileEvent)) : Nil
     config_paths = changes.compact_map do |change|
-      next unless change.uri.scheme == "file"
-
-      path = Path[URI.decode(change.uri.path)]
-      path if config_path?(path)
+      change.uri.file_path?.try { |path| path if config_path?(path) }
     end
     return if config_paths.empty?
 
@@ -44,9 +44,11 @@ module AmebaLS::ConfigWatcher
   # Returns `true` if a change of any of the *config_paths* might affect
   # the config of the document at *path*.
   private def config_affects?(path : Path, config_paths : Array(Path)) : Bool
+    directories = path.parents
+
     config_paths.any? do |config_path|
-      config_path.in?(global_config_paths) ||
-        config_path.parent.in?(path.parents)
+      config_path.in?(GLOBAL_CONFIG_PATHS) ||
+        config_path.parent.in?(directories)
     end
   end
 
@@ -106,13 +108,8 @@ module AmebaLS::ConfigWatcher
       .try { |capabilities| capabilities if capabilities.dynamic_registration }
   end
 
-  # The config files Ameba falls back to, when there's none in the directories of a document.
-  private def global_config_paths : Array(Path)
-    Ameba::Config::Loader::DEFAULT_PATHS.to_a.map(&.expand(home: true))
-  end
-
   private def config_path?(path : Path) : Bool
     path.basename == Ameba::Config::Loader::FILENAME ||
-      path.in?(global_config_paths)
+      path.in?(GLOBAL_CONFIG_PATHS)
   end
 end

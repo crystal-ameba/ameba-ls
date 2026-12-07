@@ -35,8 +35,8 @@ class AmebaLS::Provider < Larimar::Provider
   # Analyses the open documents again, once a config file they might use has changed.
   def on_config_change(config_paths : Array(Path)) : Nil
     controller.documents.each do |document|
-      next unless document.uri.scheme == "file"
-      next unless config_affects?(Path[URI.decode(document.uri.path)], config_paths)
+      next unless (document_path = document.uri.file_path?)
+      next unless config_affects?(document_path, config_paths)
 
       # The same way Larimar handles a change, unless the document got closed meanwhile.
       document.mutex.write do
@@ -68,15 +68,13 @@ class AmebaLS::Provider < Larimar::Provider
   end
 
   private def handle_ameba(document : Larimar::TextDocument, disabled_rules = nil) : Nil
-    # Other schemes (`untitled:`, `git:`) have no meaningful path on disk.
-    return unless document.uri.scheme == "file"
+    return unless (document_path = document.uri.file_path?)
 
     # Whatever happens below, the previous issues no longer match the document.
     @diagnostics_mutex.synchronize do
       @diagnostics.delete(document.uri)
     end
 
-    document_path = Path[URI.decode(document.uri.path)]
     watch_configs_of(document_path)
 
     root = project_root(document_path)
