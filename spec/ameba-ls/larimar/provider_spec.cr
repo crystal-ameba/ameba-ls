@@ -44,6 +44,22 @@ private def watched_files_notification(*uris)
   }.to_json)
 end
 
+private def registrations(harness)
+  harness.published.select(&.["method"]?.==("client/registerCapability"))
+end
+
+# Returns the paths of the config files the client was asked to watch with relative patterns.
+private def watched_configs(harness)
+  registrations(harness).flat_map do |request|
+    request["params"]["registrations"].as_a.flat_map do |registration|
+      registration["registerOptions"]["watchers"].as_a.map do |watcher|
+        pattern = watcher["globPattern"]
+        Path[URI.parse(pattern["baseUri"].as_s).path] / pattern["pattern"].as_s
+      end
+    end
+  end.to_set
+end
+
 private def published_codes(harness)
   harness.published.last["params"]["diagnostics"].as_a.map(&.["code"].as_s)
 end
@@ -392,6 +408,73 @@ describe AmebaLS::Provider do
       registration["registerOptions"]["watchers"][0]["globPattern"].should eq("**/.ameba.yml")
     end
 
+    it "asks a client supporting relative patterns to watch the global config files" do
+      harness = ProviderHarness.new
+      initialize_client(harness, {workspace: {didChangeWatchedFiles: {dynamicRegistration: true, relativePatternSupport: true}}})
+
+      harness.provider.when_ready
+
+      watched_configs(harness).should eq(
+        Ameba::Config::Loader::DEFAULT_PATHS.to_a.map(&.expand(home: true)).to_set
+      )
+    end
+
+    it "asks a client supporting relative patterns to watch the directories of a document, including the ones outside of the workspace" do
+      with_workspace do |uri|
+        harness = ProviderHarness.new
+        initialize_client(harness, {workspace: {didChangeWatchedFiles: {dynamicRegistration: true, relativePatternSupport: true}}})
+
+        harness.open("pp 1\n", uri)
+
+        directory = Path[uri.path].parent
+        watched_configs(harness).should eq(
+          (directory.parents << directory).map(&./(".ameba.yml")).to_set
+        )
+      end
+    end
+
+    it "asks to watch each directory only once" do
+      with_workspace do |uri|
+        harness = ProviderHarness.new
+        initialize_client(harness, {workspace: {didChangeWatchedFiles: {dynamicRegistration: true, relativePatternSupport: true}}})
+
+        document = harness.open("pp 1\n", uri)
+        published_count = harness.published.size
+
+        harness.provider.on_save(document)
+        harness.open("pp 2\n", (Path[uri.path].parent / "other.cr").to_uri)
+
+        harness.published[published_count..]
+          .none?(&.["method"]?.==("client/registerCapability"))
+          .should be_true
+      end
+    end
+
+    it "gives each registration an ID of its own" do
+      with_workspace do |uri|
+        harness = ProviderHarness.new
+        initialize_client(harness, {workspace: {didChangeWatchedFiles: {dynamicRegistration: true, relativePatternSupport: true}}})
+
+        harness.provider.when_ready
+        harness.open("pp 1\n", uri)
+
+        ids = registrations(harness).map(&.["params"]["registrations"][0]["id"])
+        ids.size.should eq(2)
+        ids.uniq.size.should eq(2)
+      end
+    end
+
+    it "doesn't ask to watch the directories of a document a client unable to use relative patterns" do
+      with_workspace do |uri|
+        harness = ProviderHarness.new
+        initialize_client(harness, {workspace: {didChangeWatchedFiles: {dynamicRegistration: true}}})
+
+        harness.open("pp 1\n", uri)
+
+        registrations(harness).should be_empty
+      end
+    end
+
     it "doesn't ask a client unable to register watchers" do
       harness = ProviderHarness.new
       initialize_client(harness, {workspace: {didChangeWatchedFiles: {dynamicRegistration: false}}})
@@ -433,6 +516,20 @@ describe AmebaLS::Provider do
         harness.controller.on_notification(watched_files_notification(config_path.to_uri))
 
         harness.rule_names(uri).should be_empty
+      end
+    end
+
+    it "analyses the open documents again once a global config file changes" do
+      with_workspace do |uri|
+        harness = ProviderHarness.new
+        harness.open("pp 1\n", uri)
+        published_count = harness.published.size
+
+        global_config_path = Ameba::Config::Loader::DEFAULT_PATHS.last.expand(home: true)
+        global_config_path.basename.should_not eq(".ameba.yml")
+        harness.controller.on_notification(watched_files_notification(global_config_path.to_uri))
+
+        harness.published.size.should be > published_count
       end
     end
 

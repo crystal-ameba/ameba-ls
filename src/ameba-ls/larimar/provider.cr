@@ -74,6 +74,8 @@ class AmebaLS::Provider < Larimar::Provider
     end
 
     document_path = Path[URI.decode(document.uri.path)]
+    watch_configs_of(document_path)
+
     root = project_root(document_path)
     config = load_config(root)
 
