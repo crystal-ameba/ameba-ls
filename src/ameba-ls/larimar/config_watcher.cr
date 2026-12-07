@@ -54,7 +54,11 @@ module AmebaLS::ConfigWatcher
 
   # Watches the places Ameba looks for the config of the document at *path* in,
   # if the client is able to watch them.
+  #
+  # A path can't be watched by a URI unless it's absolute, which on Windows
+  # a path rooted without a drive (`\dir`) is not.
   private def watch_configs_of(path : Path) : Nil
+    return unless path.absolute?
     return unless watched_files_capabilities.try(&.relative_pattern_support)
 
     watch_config_paths(path.parents.map(&./(Ameba::Config::Loader::FILENAME)))

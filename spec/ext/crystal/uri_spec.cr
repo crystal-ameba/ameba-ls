@@ -23,9 +23,14 @@ describe URI do
     end
 
     context "on Windows" do
-      it "drops the slash preceding a drive" do
+      it "drops the slash preceding a drive, spelling it in uppercase" do
         URI.parse("file:///c%3A/some%20dir/subject.cr").file_path?(windows: true)
-          .should eq(Path.windows("c:\\some dir\\subject.cr"))
+          .should eq(Path.windows("C:\\some dir\\subject.cr"))
+      end
+
+      it "treats the localhost as no host" do
+        URI.parse("file://localhost/C:/subject.cr").file_path?(windows: true)
+          .should eq(Path.windows("C:\\subject.cr"))
       end
 
       it "keeps the host of a UNC path" do

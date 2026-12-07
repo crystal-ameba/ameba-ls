@@ -463,6 +463,16 @@ describe AmebaLS::Provider do
       end
     end
 
+    it "doesn't ask to watch the directories of a document without an absolute path" do
+      harness = ProviderHarness.new
+      initialize_client(harness, {workspace: {didChangeWatchedFiles: {dynamicRegistration: true, relativePatternSupport: true}}})
+
+      harness.open("pp 1\n", URI.parse("file:subject.cr"))
+
+      registrations(harness).should be_empty
+      harness.rule_names(URI.parse("file:subject.cr")).should eq(["Lint/DebugCalls"])
+    end
+
     it "doesn't ask to watch the directories of a document a client unable to use relative patterns" do
       with_workspace do |uri|
         harness = ProviderHarness.new

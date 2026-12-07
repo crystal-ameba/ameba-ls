@@ -2,8 +2,10 @@ class URI
   # Returns the normalized path of a `file` URI, or `nil` for other schemes,
   # which (like `untitled:` or `git:`) have no meaningful path on disk.
   #
-  # On Windows, the path of a drive (`file:///c%3A/dir`) loses its leading
-  # slash, while the host of a UNC path (`file://server/share`) becomes its part.
+  # On Windows, the path of a drive (`file:///c%3A/dir`) loses its leading slash,
+  # with the drive letter in uppercase, the way `Path.home` and `Dir.current`
+  # spell it, while the host of a UNC path (`file://server/share`), other than
+  # `localhost`, becomes its part.
   def file_path?(*, windows : Bool = {{ flag?(:windows) }}) : Path?
     return unless scheme == "file"
 
@@ -13,10 +15,10 @@ class URI
 
     path =
       case
-      when host = self.host.presence
+      when (host = self.host.presence) && host != "localhost"
         "//#{host}#{path}"
       when path.matches?(%r{\A/[a-zA-Z]:})
-        path.lchop('/')
+        path[1].upcase + path[2..]
       else
         path
       end
