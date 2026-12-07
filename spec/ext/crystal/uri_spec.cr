@@ -17,8 +17,9 @@ describe URI do
     end
 
     it "returns the native path by default" do
+      # Normalizing uses the native separators, which `Path#to_native` keeps as they are.
       URI.parse("file:///some/dir/subject.cr").file_path?
-        .should eq(Path.posix("/some/dir/subject.cr").to_native)
+        .should eq(Path["/some/dir/subject.cr"].normalize)
     end
 
     context "on Windows" do
