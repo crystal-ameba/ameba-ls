@@ -10,19 +10,18 @@ module AmebaLS::ConfigWatcher
   # The prefix of the IDs of the registrations watching config files for changes.
   CONFIG_WATCHER_ID = "ameba-ls/config-watcher"
 
-  # The places already watched, as the base directory and the file name within it.
-  @watched_configs = Set({Path, String}).new
-  @watched_configs_mutex = Mutex.new
-  @last_config_watcher_id = 0
+  @watched_config_paths = Set(Path).new
+  @watched_config_paths_mutex = Mutex.new
+  @last_config_watcher_id = Atomic(Int32).new(0)
 
-  # Called once any of the watched config files has changed.
-  abstract def on_config_change : Nil
+  # Called once any of the watched config files has changed, with their paths.
+  abstract def on_config_change(config_paths : Array(Path)) : Nil
 
   def when_ready : Nil
-    return unless watches_files?
+    return unless (capabilities = watched_files_capabilities)
 
-    if watches_relative_patterns?
-      watch_configs(global_config_paths.map { |path| {path.parent, path.basename} })
+    if capabilities.relative_pattern_support
+      watch_config_paths(global_config_paths)
     else
       register_config_watchers([
         LSProtocol::FileSystemWatcher.new(glob_pattern: "**/#{Ameba::Config::Loader::FILENAME}"),
@@ -31,32 +30,46 @@ module AmebaLS::ConfigWatcher
   end
 
   def on_watched_files_change(changes : Array(LSProtocol::FileEvent)) : Nil
-    return unless changes.any? { |change| config_file?(change.uri) }
+    config_paths = changes.compact_map do |change|
+      next unless change.uri.scheme == "file"
 
-    on_config_change
+      path = Path[URI.decode(change.uri.path)]
+      path if config_path?(path)
+    end
+    return if config_paths.empty?
+
+    on_config_change(config_paths)
+  end
+
+  # Returns `true` if a change of any of the *config_paths* might affect
+  # the config of the document at *path*.
+  private def config_affects?(path : Path, config_paths : Array(Path)) : Bool
+    config_paths.any? do |config_path|
+      config_path.in?(global_config_paths) ||
+        config_path.parent.in?(path.parents)
+    end
   end
 
   # Watches the places Ameba looks for the config of the document at *path* in,
   # if the client is able to watch them.
   private def watch_configs_of(path : Path) : Nil
-    return unless watches_files? && watches_relative_patterns?
+    return unless watched_files_capabilities.try(&.relative_pattern_support)
 
-    directory = path.parent
-    watch_configs((directory.parents << directory).map { |parent| {parent, Ameba::Config::Loader::FILENAME} })
+    watch_config_paths(path.parents.map(&./(Ameba::Config::Loader::FILENAME)))
   end
 
-  # Registers watchers of the given places, unless they're watched already.
-  private def watch_configs(configs : Array({Path, String})) : Nil
-    watchers = @watched_configs_mutex.synchronize do
-      configs.select { |config| @watched_configs.add?(config) }
+  # Registers watchers of the given config files, unless they're watched already.
+  private def watch_config_paths(paths : Array(Path)) : Nil
+    paths = @watched_config_paths_mutex.synchronize do
+      paths.select { |path| @watched_config_paths.add?(path) }
     end
-    return if watchers.empty?
+    return if paths.empty?
 
-    register_config_watchers(watchers.map do |directory, filename|
+    register_config_watchers(paths.map do |path|
       LSProtocol::FileSystemWatcher.new(
         glob_pattern: LSProtocol::RelativePattern.new(
-          base_uri: directory.to_uri,
-          pattern: filename,
+          base_uri: path.parent.to_uri,
+          pattern: path.basename,
         ),
       )
     end)
@@ -64,9 +77,7 @@ module AmebaLS::ConfigWatcher
 
   private def register_config_watchers(watchers : Array(LSProtocol::FileSystemWatcher)) : Nil
     # Each request and registration needs an ID of its own.
-    id = @watched_configs_mutex.synchronize do
-      "#{CONFIG_WATCHER_ID}/#{@last_config_watcher_id += 1}"
-    end
+    id = "#{CONFIG_WATCHER_ID}/#{@last_config_watcher_id.add(1) + 1}"
     options = LSProtocol::DidChangeWatchedFilesRegistrationOptions.new(
       watchers: watchers,
     )
@@ -87,20 +98,12 @@ module AmebaLS::ConfigWatcher
     )
   end
 
-  # Returns `true` if the client is able to register watchers.
-  private def watches_files? : Bool
-    !!controller.capabilities
+  # Returns the capabilities of the client to watch files, if it's able to register watchers.
+  private def watched_files_capabilities : LSProtocol::DidChangeWatchedFilesClientCapabilities?
+    controller.capabilities
       .try(&.workspace)
       .try(&.did_change_watched_files)
-      .try(&.dynamic_registration)
-  end
-
-  # Returns `true` if the client is able to watch files outside of the workspace.
-  private def watches_relative_patterns? : Bool
-    !!controller.capabilities
-      .try(&.workspace)
-      .try(&.did_change_watched_files)
-      .try(&.relative_pattern_support)
+      .try { |capabilities| capabilities if capabilities.dynamic_registration }
   end
 
   # The config files Ameba falls back to, when there's none in the directories of a document.
@@ -108,11 +111,7 @@ module AmebaLS::ConfigWatcher
     Ameba::Config::Loader::DEFAULT_PATHS.to_a.map(&.expand(home: true))
   end
 
-  private def config_file?(uri : URI) : Bool
-    return false unless uri.scheme == "file"
-
-    path = Path[URI.decode(uri.path)]
-
+  private def config_path?(path : Path) : Bool
     path.basename == Ameba::Config::Loader::FILENAME ||
       path.in?(global_config_paths)
   end

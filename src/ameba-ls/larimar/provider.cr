@@ -32,9 +32,12 @@ class AmebaLS::Provider < Larimar::Provider
   @config_errors = Hash(Path, String).new
   @config_errors_mutex = Mutex.new
 
-  # Analyses the open documents again, once a config file has changed.
-  def on_config_change : Nil
+  # Analyses the open documents again, once a config file they might use has changed.
+  def on_config_change(config_paths : Array(Path)) : Nil
     controller.documents.each do |document|
+      next unless document.uri.scheme == "file"
+      next unless config_affects?(Path[URI.decode(document.uri.path)], config_paths)
+
       # The same way Larimar handles a change, unless the document got closed meanwhile.
       document.mutex.write do
         handle_ameba(document) if controller.document?(document.uri).same?(document)

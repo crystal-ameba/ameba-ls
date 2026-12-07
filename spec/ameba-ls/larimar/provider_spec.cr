@@ -533,6 +533,41 @@ describe AmebaLS::Provider do
       end
     end
 
+    it "analyses again the documents of the subdirectories of a changed config" do
+      with_workspace do |uri|
+        root = Path[uri.path].parent
+        Dir.mkdir_p(root / "src")
+
+        harness = ProviderHarness.new
+        document_uri = (root / "src" / "subject.cr").to_uri
+        harness.open("pp 1\n", document_uri)
+        harness.rule_names(document_uri).should eq(["Lint/DebugCalls"])
+
+        File.write(root / ".ameba.yml", "Lint/DebugCalls:\n  Enabled: false\n")
+        harness.controller.on_notification(watched_files_notification((root / ".ameba.yml").to_uri))
+
+        harness.rule_names(document_uri).should be_empty
+      end
+    end
+
+    it "doesn't analyse again the documents a changed config doesn't apply to" do
+      with_workspace do |uri|
+        root = Path[uri.path].parent
+        Dir.mkdir_p(root / "other")
+
+        harness = ProviderHarness.new
+        harness.open("pp 1\n", uri)
+        published_count = harness.published.size
+
+        harness.controller.on_notification(watched_files_notification(
+          (root / "other" / ".ameba.yml").to_uri,
+          (root.parent / "sibling" / ".ameba.yml").to_uri,
+        ))
+
+        harness.published.size.should eq(published_count)
+      end
+    end
+
     it "ignores changes of other files" do
       with_workspace do |uri|
         harness = ProviderHarness.new
