@@ -22,7 +22,8 @@ module Ameba::Rule::AmebaLSSpec
       enabled(false)
     end
 
-    def test(source)
+    # Ameba reports exceptions raised by `#test` as issues, instead of failing the run.
+    def excluded?(source, root = Dir.current)
       raise "Raising rule"
     end
   end
