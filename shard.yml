@@ -19,4 +19,4 @@ dependencies:
     branch: master
   ameba:
     github: crystal-ameba/ameba
-    branch: master
+    version: ~> 1.7.1

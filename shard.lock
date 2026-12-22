@@ -2,7 +2,7 @@ version: 2.0
 shards:
   ameba:
     git: https://github.com/crystal-ameba/ameba.git
-    version: 1.7.1-dev+git.commit.3a76b04b1d25b7261331972135e8b3edf4e1ba5b
+    version: 1.7.1
 
   larimar:
     git: https://github.com/nobodywasishere/larimar.git
