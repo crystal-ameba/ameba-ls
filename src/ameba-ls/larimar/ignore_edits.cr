@@ -13,7 +13,9 @@ module AmebaLS::IgnoreEdits
   # Returns `true` if the *issue* can be ignored with an inline directive.
   #
   # An issue with no location can't be ignored by a directive, as it has no line.
+  # Neither can a crash (e.g. of a rule), which Ameba reports regardless of directives.
   private def ignorable?(document, issue : Ameba::Issue) : Bool
+    return false if issue.crashed?
     return false unless (line_number = issue.location.try(&.line_number))
 
     !issue.rule.special? &&
