@@ -27,6 +27,18 @@ module Ameba::Rule::AmebaLSSpec
       raise "Raising rule"
     end
   end
+
+  class Crashing < Base
+    properties do
+      since_version("1.0.0")
+      description("Crashes on every source, for the specs of crashed rules")
+      enabled(false)
+    end
+
+    def test(source)
+      raise "Crashing rule"
+    end
+  end
 end
 
 private def initialize_client(harness, capabilities)
@@ -767,6 +779,17 @@ describe AmebaLS::Provider do
       harness.actions(document, lsp_range(0, 0, 1, 5))
         .compact_map(&.diagnostics.try(&.first.range.start.line))
         .should eq([0, 1])
+    end
+
+    it "doesn't offer to ignore crashes of the rules" do
+      with_workspace("AmebaLSSpec/Crashing:\n  Enabled: true\n") do |uri|
+        harness = ProviderHarness.new
+        document = harness.open("pp 1\n", uri)
+
+        harness.rule_names(uri).should contain("AmebaLSSpec/Crashing")
+        action_titles(harness.actions(document, lsp_range(0, 0, 0, 0)))
+          .should eq(["Ignore Lint/DebugCalls"])
+      end
     end
 
     it "doesn't offer to ignore special rules" do
