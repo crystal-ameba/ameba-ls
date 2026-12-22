@@ -14,6 +14,7 @@ Each release corresponds to an Ameba release.
 
 | Ameba LS | Ameba |
 |----------|-------|
+| 0.2.1    | 1.7.1 |
 | 0.2.0    | 1.7.0 |
 | 0.1.0    | 1.6.4 |
 
