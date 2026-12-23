@@ -262,7 +262,7 @@ class AmebaLS::Provider < Larimar::Provider
       next unless ignorable?(document, issue)
       next unless ignored.add?({issue.rule.name, diagnostic.range.start.line})
 
-      literal_lines ||= MultilineLiterals.lines_in(document.to_s)
+      literal_lines ||= literal_lines_in(document)
 
       if ignore_edit(document, issue, literal_lines)
         ignores << ignore_code_action(issue, diagnostic,
@@ -299,7 +299,7 @@ class AmebaLS::Provider < Larimar::Provider
       next unless (issue = diagnostics.find(&.matches?(diagnostic)).try(&.issue))
 
       if ignore
-        literal_lines = MultilineLiterals.lines_in(document.to_s)
+        literal_lines = literal_lines_in(document)
         next unless (text_edit = ignore_edit(document, issue, literal_lines))
         ignore_code_action(issue, diagnostic,
           edit: workspace_edit(document, [text_edit]),

@@ -1475,6 +1475,49 @@ describe AmebaLS::Provider do
     end
   end
 
+  describe "ignore action within ECR templates" do
+    ecr_uri = URI.parse(SPEC_URI.to_s.sub(/\.cr\z/, ".ecr"))
+
+    it "isn't offered on a line starting within the text" do
+      harness = ProviderHarness.new
+      document = harness.open("<p>\n<%= pp 1 %>\n</p>\n", ecr_uri)
+
+      harness.rule_names(ecr_uri).should contain("Lint/DebugCalls")
+      harness.actions(document, lsp_range(1, 0, 1, 11)).should be_empty
+    end
+
+    it "is offered within the code of a tag" do
+      harness = ProviderHarness.new
+      document = harness.open("<p>\n<%\n  pp 1\n%>\n</p>\n", ecr_uri)
+
+      action = harness.actions(document, lsp_range(2, 2, 2, 4))
+        .find!(&.title.==("Ignore Lint/DebugCalls"))
+
+      document.update_whole(apply_edits(document, harness.resolve(action)))
+      harness.provider.on_save(document)
+
+      document.to_s.should eq("<p>\n<%\n  # ameba:disable Lint/DebugCalls\n  pp 1\n%>\n</p>\n")
+      harness.rule_names(ecr_uri).should_not contain("Lint/DebugCalls")
+    end
+
+    it "extends a directive on the line a tag starts at" do
+      harness = ProviderHarness.new
+      document = harness.document("<% foo # ameba:disable Foo/Bar\n%>\n", ecr_uri)
+      harness.stub_diagnostics(document.uri, [stub_diagnostic(line: 1)])
+
+      apply_edits(document, harness.resolve(harness.actions(document, lsp_range(0, 0, 0, 0)).first))
+        .should eq("<% foo # ameba:disable Foo/Bar, Layout/TrailingWhitespace\n%>\n")
+    end
+
+    it "doesn't extend what looks like a directive within the text" do
+      harness = ProviderHarness.new
+      document = harness.document("# ameba:disable Foo/Bar\nfoo # ameba:disable Foo/Bar\n", ecr_uri)
+      harness.stub_diagnostics(document.uri, [stub_diagnostic(line: 2)])
+
+      harness.actions(document, lsp_range(1, 0, 1, 0)).should be_empty
+    end
+  end
+
   # `LSProtocol::CodeActionKind#to_s` only maps some of the kinds to their LSP
   # names, so this currently serializes as "QuickFix".
   pending "serializes quick fixes with the quickfix kind" do
