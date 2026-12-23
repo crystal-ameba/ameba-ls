@@ -39,7 +39,7 @@ describe AmebaLS::ECRLiterals do
 
     it "finds lines ending within the text, or a literal within a tag" do
       AmebaLS::ECRLiterals.lines_in(%(a\n<%\n  x = "a\n  b"\n%> b\nc)).ending
-        .should eq(Set{1, 3, 5})
+        .should eq(Set{1, 3, 5, 6})
     end
 
     it "doesn't fail on an unterminated tag" do

@@ -1544,6 +1544,17 @@ describe AmebaLS::Provider do
         .should eq("<% foo # ameba:disable Foo/Bar, Layout/TrailingWhitespace\n%>\n")
     end
 
+    {"with" => "\n", "without" => ""}.each do |name, ending|
+      it "doesn't extend what looks like a directive on the last line #{name} a line break" do
+        harness = ProviderHarness.new
+        document = harness.open("<%= pp 1 %> # ameba:disable Layout/TrailingWhitespace#{ending}", ecr_uri)
+
+        harness.rule_names(ecr_uri).should contain("Lint/DebugCalls")
+        harness.actions(document, lsp_range(0, 0, 0, 11)).map(&.title)
+          .should_not contain("Ignore Lint/DebugCalls")
+      end
+    end
+
     it "doesn't extend what looks like a directive within the text" do
       harness = ProviderHarness.new
       document = harness.document("# ameba:disable Foo/Bar\nfoo # ameba:disable Foo/Bar\n", ecr_uri)

@@ -9,7 +9,9 @@ module AmebaLS::ECRLiterals
   # Returns the lines found in the *code*, or none if it's invalid.
   def lines_in(code : String) : LiteralLines
     lines = LiteralLines.new
+    # A template both starts and ends outside of the tags.
     lines.starting << 1
+    lines.ending << code.count('\n') + 1
 
     # The code of all the tags, along with the numbers its lines have in the template.
     tags_code = String::Builder.new
