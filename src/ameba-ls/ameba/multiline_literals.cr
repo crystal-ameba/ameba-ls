@@ -1,87 +1,44 @@
-# Finds the lines placed within multi-line string-like literals (including heredocs),
+# Finds the lines starting within multi-line string-like literals (including heredocs),
 # where a comment would become a part of the literal's value.
 #
-# Uses AST instead of `Ameba::Tokenizer`, which doesn't lex heredocs the way the parser does.
-class AmebaLS::MultilineLiterals < Crystal::Visitor
-  # Returns (1-based) numbers of such lines, excluding the line each literal starts at.
+# Records the lines the parser itself lexes as a part of a literal, since AST lacks the
+# locations of some of them (e.g. the literal parts of an interpolated string), while
+# `Ameba::Tokenizer` doesn't lex heredocs the way the parser does.
+#
+# NOTE: Literals within the bodies of macros aren't found, as these are lexed as plain
+#       text, nor are the quoted symbols, whose line breaks the lexer doesn't count.
+class AmebaLS::MultilineLiterals < Crystal::Parser
+  # Returns (1-based) numbers of such lines, or none if the *code* is invalid.
   def self.lines_in(code : String) : Set(Int32)
-    source = Ameba::Source.new(code)
-    visitor = new(source)
-    source.ast.accept(visitor)
-    visitor.lines
-  rescue Crystal::SyntaxException
+    parser = new(code)
+    parser.parse
+    parser.literal_lines
+  rescue Crystal::SyntaxException | InvalidByteSequenceError
     Set(Int32).new
   end
 
-  getter lines = Set(Int32).new
+  getter literal_lines = Set(Int32).new
 
-  def initialize(@source : Ameba::Source)
-  end
+  # Lexes the next part of a literal, other than the code interpolated within `#{}`.
+  def next_string_token(delimiter_state)
+    first_line = @line_number + 1
 
-  def visit(node : Crystal::StringLiteral | Crystal::RegexLiteral | Crystal::SymbolLiteral)
-    add_lines(node)
-    true
-  end
-
-  # The lines of the code interpolated within `#{}` allow for comments, unlike the rest.
-  def visit(node : Crystal::StringInterpolation)
-    code_lines = interpolated_lines(node)
-    add_lines(node) { |line_number| !line_number.in?(code_lines) }
-    true
-  end
-
-  def visit(node : Crystal::ArrayLiteral)
-    add_lines(node) if percent_literal?(node)
-    true
-  end
-
-  def visit(node : Crystal::ASTNode)
-    true
-  end
-
-  # `%w[]` and `%i[]`, as opposed to `[]`, which allows for comments between its elements.
-  private def percent_literal?(node)
-    return false unless (location = node.location)
-
-    @source.lines[location.line_number - 1]?
-      .try(&.[location.column_number - 1]?) == '%'
-  end
-
-  # Returns the numbers of the lines starting within the code interpolated in *node*.
-  #
-  # The literal parts of *node* have no location, so the lines are told apart by the
-  # interpolated expressions: the ones they span, other than the one each starts at,
-  # unless it's preceded by nothing but whitespace, which means its `#{` comes before.
-  # The literal parts include the literals interpolated as such, folded in by the parser.
-  private def interpolated_lines(node : Crystal::StringInterpolation) : Set(Int32)
-    node.expressions.each_with_object(Set(Int32).new) do |expression, code_lines|
-      next unless (location = expression.location) && (end_location = expression.end_location)
-
-      first_line = location.line_number
-      first_line += 1 unless line_start?(location)
-
-      (first_line..end_location.line_number).each do |line_number|
-        code_lines << line_number
-      end
+    super.tap do
+      (first_line..@line_number).each { |line_number| literal_lines << line_number }
     end
   end
 
-  # Returns `true` if nothing but whitespace precedes *location* within its line.
-  private def line_start?(location : Crystal::Location) : Bool
-    return false unless (line = @source.lines[location.line_number - 1]?)
-
-    line[0, location.column_number - 1].blank?
+  # The line break before the first line of a heredoc isn't a part of it.
+  def consume_heredoc(delimiter_state, node)
+    literal_lines << @line_number
+    super
   end
 
-  private def add_lines(node, & : Int32 -> Bool)
-    return unless (location = node.location) && (end_location = node.end_location)
-
-    ((location.line_number + 1)..end_location.line_number).each do |line_number|
-      lines << line_number if yield line_number
+  # A string might be continued on the next line after a `\`, which can't be
+  # followed by a comment.
+  def consume_delimiter(pieces, delimiter_state)
+    super.tap do
+      literal_lines << @line_number if @token.passed_backslash_newline
     end
-  end
-
-  private def add_lines(node)
-    add_lines(node) { true }
   end
 end
