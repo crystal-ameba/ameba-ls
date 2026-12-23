@@ -1,30 +1,38 @@
-require "ecr/processor"
+require "ecr/lexer"
 
-# Finds the lines of ECR templates where a comment would become a part of the rendered
-# text, or of the value of a literal, i.e. anywhere but within the code of a tag.
+# Finds the lines of ECR templates starting and ending where a comment would become
+# a part of the rendered text, or of the value of a literal, i.e. anywhere but within
+# the code of a tag.
 module AmebaLS::ECRLiterals
   extend self
 
-  # Returns (1-based) numbers of such lines, or none if the *code* is invalid.
-  def lines_in(code : String) : Set(Int32)
-    # The generated code keeps the locations of the tags, so the line numbers match.
-    text_lines_in(code) + MultilineLiterals.lines_in(ECR.process_string(code, "ecr"))
-  rescue ECR::Lexer::SyntaxException
-    Set(Int32).new
-  end
+  # Returns the lines found in the *code*, or none if it's invalid.
+  def lines_in(code : String) : LiteralLines
+    lines = LiteralLines.new
+    lines.starting << 1
 
-  # Returns the numbers of the lines starting outside of the tags.
-  private def text_lines_in(code : String) : Set(Int32)
-    lines = Set{1}
+    # The code of all the tags, along with the numbers its lines have in the template.
+    tags_code = String::Builder.new
+    tags_line_numbers = [] of Int32
+
     lexer = ECR::Lexer.new(code)
 
     until (token = lexer.next_token).type.eof?
-      next unless token.type.string?
+      last_line = token.line_number + token.value.count('\n')
 
-      token.value.count('\n').times do |index|
-        lines << token.line_number + index + 1
+      if token.type.string?
+        (token.line_number...last_line).each { |line| lines.add_line_break(line) }
+      else
+        tags_code << token.value << '\n'
+        tags_line_numbers.concat(token.line_number..last_line)
       end
     end
+
+    literal_lines = MultilineLiterals.lines_in(tags_code.to_s)
+    literal_lines.starting.each { |line| lines.starting << tags_line_numbers[line - 1] }
+    literal_lines.ending.each { |line| lines.ending << tags_line_numbers[line - 1] }
     lines
+  rescue ECR::Lexer::SyntaxException
+    LiteralLines.new
   end
 end

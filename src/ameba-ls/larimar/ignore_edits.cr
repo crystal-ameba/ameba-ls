@@ -31,8 +31,8 @@ module AmebaLS::IgnoreEdits
       document.to_s.starts_with?("#!")
   end
 
-  # Returns (1-based) numbers of the lines of *document* a directive can't be placed above.
-  private def literal_lines_in(document) : Set(Int32)
+  # Returns the lines of *document* a directive can't be placed above, or at the end of.
+  private def literal_lines_in(document) : LiteralLines
     if document.uri.path.ends_with?(".ecr")
       ECRLiterals.lines_in(document.to_s)
     else
@@ -48,17 +48,16 @@ module AmebaLS::IgnoreEdits
   # None of these can be done within a multi-line literal, where the directive would
   # become a part of its value, nor within the text of an ECR template, where it would
   # be rendered, hence the *literal_lines* returned by `#literal_lines_in` the *document*.
-  private def ignore_edit(document, issue : Ameba::Issue, literal_lines : Set(Int32)) : LSProtocol::TextEdit?
+  private def ignore_edit(document, issue : Ameba::Issue, literal_lines : LiteralLines) : LSProtocol::TextEdit?
     return unless ignorable?(document, issue)
     return unless (line_number = issue.location.try(&.line_number))
 
     line = line_number - 1
     rule_name = issue.rule.name
 
-    # The line ends within a literal if the next one starts within it.
-    (extend_directive(document, line - 1, rule_name, above: true) unless literal_lines.includes?(line_number - 1)) ||
-      (extend_directive(document, line, rule_name, above: false) unless literal_lines.includes?(line_number + 1)) ||
-      (add_directive(document, line, rule_name) unless literal_lines.includes?(line_number))
+    (extend_directive(document, line - 1, rule_name, above: true) unless literal_lines.starting.includes?(line_number - 1)) ||
+      (extend_directive(document, line, rule_name, above: false) unless literal_lines.ending.includes?(line_number)) ||
+      (add_directive(document, line, rule_name) unless literal_lines.starting.includes?(line_number))
   end
 
   # Returns an edit appending *rule_name* right after the rules of the `disable`

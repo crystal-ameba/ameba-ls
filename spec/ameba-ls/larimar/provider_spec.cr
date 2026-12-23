@@ -1431,6 +1431,41 @@ describe AmebaLS::Provider do
         .should eq("# ameba:disable Layout/TrailingWhitespace\nx = <<-TXT\n  hello\n  TXT\nputs x\n")
     end
 
+    it "isn't offered within a string following a multi-line quoted symbol" do
+      harness = ProviderHarness.new
+      document = harness.open(%(puts :"a\nb"\nputs "abc\ndef"   \n))
+
+      harness.rule_names.should contain("Layout/TrailingWhitespace")
+      harness.actions(document, lsp_range(3, 0, 3, 10)).map(&.title)
+        .should eq(["Fix Layout/TrailingWhitespace"])
+    end
+
+    it "isn't offered within a multi-line quoted symbol" do
+      harness = ProviderHarness.new
+      document = harness.document(%(puts :"a\nb"\n))
+      harness.stub_diagnostics(document.uri, [stub_diagnostic(line: 2)])
+
+      harness.actions(document, lsp_range(1, 0, 1, 0)).should be_empty
+    end
+
+    it "extends a directive at the end of the line a heredoc is opened at" do
+      harness = ProviderHarness.new
+      document = harness.document("x = <<-TXT # ameba:disable Foo/Bar\n  hello\n  TXT\n")
+      harness.stub_diagnostics(document.uri, [stub_diagnostic(line: 1)])
+
+      apply_edits(document, harness.resolve(harness.actions(document, lsp_range(0, 0, 0, 0)).first))
+        .should eq("x = <<-TXT # ameba:disable Foo/Bar, Layout/TrailingWhitespace\n  hello\n  TXT\n")
+    end
+
+    it "extends a directive at the end of the closing line of a string a heredoc is opened at" do
+      harness = ProviderHarness.new
+      document = harness.document(%(puts "a\nb", <<-TXT # ameba:disable Foo/Bar\n  hello\n  TXT\n))
+      harness.stub_diagnostics(document.uri, [stub_diagnostic(line: 2)])
+
+      apply_edits(document, harness.resolve(harness.actions(document, lsp_range(1, 0, 1, 0)).first))
+        .should eq(%(puts "a\nb", <<-TXT # ameba:disable Foo/Bar, Layout/TrailingWhitespace\n  hello\n  TXT\n))
+    end
+
     it "isn't offered on a line continued after a backslash" do
       harness = ProviderHarness.new
       document = harness.document("foo \\\n  1\n")
