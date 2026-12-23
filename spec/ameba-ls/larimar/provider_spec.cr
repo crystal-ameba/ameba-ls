@@ -1243,14 +1243,12 @@ describe AmebaLS::Provider do
         .should eq("foo\n# ameba:disable Layout/TrailingWhitespace\n")
     end
 
-    it "returns nil for an issue reported past the end of the document" do
+    it "isn't offered for an issue reported past the end of the document" do
       harness = ProviderHarness.new
       document = harness.document("foo\n")
       harness.stub_diagnostics(document.uri, [stub_diagnostic(line: 5)])
 
-      action = harness.actions(document, lsp_range(4, 0, 4, 0)).first
-
-      harness.provider.resolve_code_action(action, nil).should be_nil
+      harness.actions(document, lsp_range(4, 0, 4, 0)).should be_empty
     end
 
     {% for encoding in %i[utf8 utf16 utf32] %}
@@ -1431,6 +1429,41 @@ describe AmebaLS::Provider do
 
       apply_edits(document, harness.resolve(harness.actions(document, lsp_range(0, 0, 0, 0)).first))
         .should eq("# ameba:disable Layout/TrailingWhitespace\nx = <<-TXT\n  hello\n  TXT\nputs x\n")
+    end
+
+    it "extends a directive at the end of the closing line of a string" do
+      harness = ProviderHarness.new
+      document = harness.document(%(x = "a\nb" # ameba:disable Foo/Bar\n))
+      harness.stub_diagnostics(document.uri, [stub_diagnostic(line: 2)])
+
+      apply_edits(document, harness.resolve(harness.actions(document, lsp_range(1, 0, 1, 0)).first))
+        .should eq(%(x = "a\nb" # ameba:disable Foo/Bar, Layout/TrailingWhitespace\n))
+    end
+
+    it "isn't offered on a line of a heredoc ending with what looks like a directive" do
+      harness = ProviderHarness.new
+      document = harness.document("x = <<-TXT\n  a # ameba:disable Foo/Bar\n  TXT\n")
+      harness.stub_diagnostics(document.uri, [stub_diagnostic(line: 2)])
+
+      harness.actions(document, lsp_range(1, 0, 1, 0)).should be_empty
+    end
+
+    it "doesn't extend what looks like a directive at the end of the line a string starts at" do
+      harness = ProviderHarness.new
+      document = harness.document(%(x = "a # ameba:disable Foo/Bar\nb"\n))
+      harness.stub_diagnostics(document.uri, [stub_diagnostic(line: 1)])
+
+      apply_edits(document, harness.resolve(harness.actions(document, lsp_range(0, 0, 0, 0)).first))
+        .should eq(%(# ameba:disable Layout/TrailingWhitespace\nx = "a # ameba:disable Foo/Bar\nb"\n))
+    end
+
+    it "doesn't extend what looks like a directive on a previous line within a string" do
+      harness = ProviderHarness.new
+      document = harness.document(%(x = "a\n# ameba:disable Foo/Bar"\nputs x\n))
+      harness.stub_diagnostics(document.uri, [stub_diagnostic(line: 3)])
+
+      apply_edits(document, harness.resolve(harness.actions(document, lsp_range(2, 0, 2, 0)).first))
+        .should eq(%(x = "a\n# ameba:disable Foo/Bar"\n# ameba:disable Layout/TrailingWhitespace\nputs x\n))
     end
   end
 

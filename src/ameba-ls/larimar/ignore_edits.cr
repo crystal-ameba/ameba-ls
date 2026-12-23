@@ -15,15 +15,13 @@ module AmebaLS::IgnoreEdits
   # An issue with no location can't be ignored by a directive, as it has no line.
   # Neither can a crash (e.g. of a rule), which Ameba reports regardless of directives.
   #
-  # The *literal_lines* of `MultilineLiterals.lines_in` the *document* can be
-  # passed in when checking many issues, so the document is parsed only once.
-  private def ignorable?(document, issue : Ameba::Issue, literal_lines : Set(Int32)? = nil) : Bool
+  # Doesn't check whether there's a place for the directive, see `#ignore_edit`.
+  private def ignorable?(document, issue : Ameba::Issue) : Bool
     return false if issue.crashed?
     return false unless (line_number = issue.location.try(&.line_number))
 
     !issue.rule.special? &&
-      !breaks_shebang?(document, line_number) &&
-      !within_literal?(document, line_number, literal_lines)
+      !breaks_shebang?(document, line_number)
   end
 
   # A directive ignoring an issue reported on the first line would have to be placed
@@ -33,26 +31,32 @@ module AmebaLS::IgnoreEdits
       document.to_s.starts_with?("#!")
   end
 
-  # A directive placed on a line within a multi-line literal (e.g. a heredoc)
-  # would become a part of its value, instead of a comment.
-  private def within_literal?(document, line_number : Int32, literal_lines : Set(Int32)? = nil) : Bool
-    literal_lines ||= MultilineLiterals.lines_in(document.to_s)
-    literal_lines.includes?(line_number)
-  end
-
   # Returns an edit ignoring the *issue* within *document*, or `nil` if it can't be ignored.
   #
   # Prefers extending a directive on the line above the issue, then the one ending
   # the line of the issue, and only then adds a new directive above that line.
-  private def ignore_edit(document, issue : Ameba::Issue) : LSProtocol::TextEdit?
+  #
+  # None of these can be done within a multi-line literal, where the directive would
+  # become a part of its value, hence the *literal_lines* of `MultilineLiterals.lines_in`
+  # the *document*.
+  private def ignore_edit(document, issue : Ameba::Issue, literal_lines : Set(Int32)) : LSProtocol::TextEdit?
     return unless ignorable?(document, issue)
-    return unless (line = issue.location.try(&.line_number.- 1))
+    return unless (line_number = issue.location.try(&.line_number))
 
+    line = line_number - 1
     rule_name = issue.rule.name
 
-    extend_directive(document, line - 1, rule_name, above: true) ||
-      extend_directive(document, line, rule_name, above: false) ||
-      add_directive(document, line, rule_name)
+    unless literal_lines.includes?(line_number - 1)
+      edit = extend_directive(document, line - 1, rule_name, above: true)
+    end
+    # The line ends within a literal if the next one starts within it.
+    unless literal_lines.includes?(line_number + 1)
+      edit ||= extend_directive(document, line, rule_name, above: false)
+    end
+    unless literal_lines.includes?(line_number)
+      edit ||= add_directive(document, line, rule_name)
+    end
+    edit
   end
 
   # Returns an edit appending *rule_name* right after the rules of the `disable`
