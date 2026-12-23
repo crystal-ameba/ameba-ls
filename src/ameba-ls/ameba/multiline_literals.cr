@@ -1,5 +1,6 @@
 # Finds the lines starting within multi-line string-like literals (including heredocs),
-# where a comment would become a part of the literal's value.
+# where a comment would become a part of the literal's value, along with the lines
+# continued after a `\`, which can't be preceded by a comment either.
 #
 # Records the lines the parser itself lexes as a part of a literal, since AST lacks the
 # locations of some of them (e.g. the literal parts of an interpolated string), while
@@ -22,10 +23,13 @@ class AmebaLS::MultilineLiterals < Crystal::Parser
   # Lexes the next part of a literal, other than the code interpolated within `#{}`.
   def next_string_token(delimiter_state)
     first_line = @line_number + 1
+    super.tap { add_lines_since(first_line) }
+  end
 
-    super.tap do
-      (first_line..@line_number).each { |line_number| literal_lines << line_number }
-    end
+  # Lexes the next token of the code, i.e. anything outside of the literals.
+  def next_token
+    first_line = @line_number + 1
+    super.tap { add_lines_since(first_line) if @token.passed_backslash_newline }
   end
 
   # The line break before the first line of a heredoc isn't a part of it.
@@ -34,11 +38,7 @@ class AmebaLS::MultilineLiterals < Crystal::Parser
     super
   end
 
-  # A string might be continued on the next line after a `\`, which can't be
-  # followed by a comment.
-  def consume_delimiter(pieces, delimiter_state)
-    super.tap do
-      literal_lines << @line_number if @token.passed_backslash_newline
-    end
+  private def add_lines_since(first_line : Int32) : Nil
+    literal_lines.concat(first_line..@line_number)
   end
 end

@@ -72,6 +72,16 @@ describe AmebaLS::MultilineLiterals do
         .should eq(Set{2})
     end
 
+    it "finds lines of the code continued after a backslash" do
+      AmebaLS::MultilineLiterals.lines_in("foo \\\n  1\nputs x\n")
+        .should eq(Set{2})
+    end
+
+    it "finds every line of the code continued after consecutive backslashes" do
+      AmebaLS::MultilineLiterals.lines_in("foo \\\n  \\\n  1\nputs x\n")
+        .should eq(Set{2, 3})
+    end
+
     {
       "a named tuple key"          => %(x = {"a\n b": 1}\n),
       "a named argument"           => %(foo("a\n b": 1)\n),

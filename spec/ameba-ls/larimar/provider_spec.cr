@@ -1431,6 +1431,14 @@ describe AmebaLS::Provider do
         .should eq("# ameba:disable Layout/TrailingWhitespace\nx = <<-TXT\n  hello\n  TXT\nputs x\n")
     end
 
+    it "isn't offered on a line continued after a backslash" do
+      harness = ProviderHarness.new
+      document = harness.document("foo \\\n  1\n")
+      harness.stub_diagnostics(document.uri, [stub_diagnostic(line: 2)])
+
+      harness.actions(document, lsp_range(1, 0, 1, 0)).should be_empty
+    end
+
     it "extends a directive at the end of the closing line of a string" do
       harness = ProviderHarness.new
       document = harness.document(%(x = "a\nb" # ameba:disable Foo/Bar\n))
