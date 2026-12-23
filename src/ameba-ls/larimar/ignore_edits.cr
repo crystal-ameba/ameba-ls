@@ -46,17 +46,10 @@ module AmebaLS::IgnoreEdits
     line = line_number - 1
     rule_name = issue.rule.name
 
-    unless literal_lines.includes?(line_number - 1)
-      edit = extend_directive(document, line - 1, rule_name, above: true)
-    end
     # The line ends within a literal if the next one starts within it.
-    unless literal_lines.includes?(line_number + 1)
-      edit ||= extend_directive(document, line, rule_name, above: false)
-    end
-    unless literal_lines.includes?(line_number)
-      edit ||= add_directive(document, line, rule_name)
-    end
-    edit
+    (extend_directive(document, line - 1, rule_name, above: true) unless literal_lines.includes?(line_number - 1)) ||
+      (extend_directive(document, line, rule_name, above: false) unless literal_lines.includes?(line_number + 1)) ||
+      (add_directive(document, line, rule_name) unless literal_lines.includes?(line_number))
   end
 
   # Returns an edit appending *rule_name* right after the rules of the `disable`
