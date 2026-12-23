@@ -14,6 +14,8 @@ module AmebaLS::IgnoreEdits
   #
   # An issue with no location can't be ignored by a directive, as it has no line.
   # Neither can a crash (e.g. of a rule), which Ameba reports regardless of directives.
+  #
+  # Doesn't check whether there's a place for the directive, see `#ignore_edit`.
   private def ignorable?(document, issue : Ameba::Issue) : Bool
     return false if issue.crashed?
     return false unless (line_number = issue.location.try(&.line_number))
@@ -29,19 +31,33 @@ module AmebaLS::IgnoreEdits
       document.to_s.starts_with?("#!")
   end
 
+  # Returns the lines of *document* a directive can't be placed above, or at the end of.
+  private def literal_lines_in(document) : LiteralLines
+    if document.uri.path.ends_with?(".ecr")
+      ECRLiterals.lines_in(document.to_s)
+    else
+      MultilineLiterals.lines_in(document.to_s)
+    end
+  end
+
   # Returns an edit ignoring the *issue* within *document*, or `nil` if it can't be ignored.
   #
   # Prefers extending a directive on the line above the issue, then the one ending
   # the line of the issue, and only then adds a new directive above that line.
-  private def ignore_edit(document, issue : Ameba::Issue) : LSProtocol::TextEdit?
+  #
+  # None of these can be done within a multi-line literal, where the directive would
+  # become a part of its value, nor within the text of an ECR template, where it would
+  # be rendered, hence the *literal_lines* returned by `#literal_lines_in` the *document*.
+  private def ignore_edit(document, issue : Ameba::Issue, literal_lines : LiteralLines) : LSProtocol::TextEdit?
     return unless ignorable?(document, issue)
-    return unless (line = issue.location.try(&.line_number.- 1))
+    return unless (line_number = issue.location.try(&.line_number))
 
+    line = line_number - 1
     rule_name = issue.rule.name
 
-    extend_directive(document, line - 1, rule_name, above: true) ||
-      extend_directive(document, line, rule_name, above: false) ||
-      add_directive(document, line, rule_name)
+    (extend_directive(document, line - 1, rule_name, above: true) unless literal_lines.starting.includes?(line_number - 1)) ||
+      (extend_directive(document, line, rule_name, above: false) unless literal_lines.ending.includes?(line_number)) ||
+      (add_directive(document, line, rule_name) unless literal_lines.starting.includes?(line_number))
   end
 
   # Returns an edit appending *rule_name* right after the rules of the `disable`

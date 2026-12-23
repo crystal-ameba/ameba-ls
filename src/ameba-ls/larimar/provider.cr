@@ -244,6 +244,9 @@ class AmebaLS::Provider < Larimar::Provider
     # A single directive ignores all of the issues of a rule within a line.
     ignored = Set({String, UInt32}).new
 
+    # The document is parsed only once, as soon as there's an issue to ignore.
+    literal_lines = nil
+
     diagnostics.each do |diagnostic|
       issue, diagnostic =
         diagnostic.issue, diagnostic.diagnostic
@@ -256,8 +259,12 @@ class AmebaLS::Provider < Larimar::Provider
         )
       end
 
-      if ignorable?(document, issue) &&
-         ignored.add?({issue.rule.name, diagnostic.range.start.line})
+      next unless ignorable?(document, issue)
+      next unless ignored.add?({issue.rule.name, diagnostic.range.start.line})
+
+      literal_lines ||= literal_lines_in(document)
+
+      if ignore_edit(document, issue, literal_lines)
         ignores << ignore_code_action(issue, diagnostic,
           data: code_action_data(document, ignore: true),
         )
@@ -292,7 +299,8 @@ class AmebaLS::Provider < Larimar::Provider
       next unless (issue = diagnostics.find(&.matches?(diagnostic)).try(&.issue))
 
       if ignore
-        next unless (text_edit = ignore_edit(document, issue))
+        literal_lines = literal_lines_in(document)
+        next unless (text_edit = ignore_edit(document, issue, literal_lines))
         ignore_code_action(issue, diagnostic,
           edit: workspace_edit(document, [text_edit]),
         )
