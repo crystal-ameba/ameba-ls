@@ -6,8 +6,8 @@
 # the locations of some of them (e.g. the literal parts of an interpolated string), while
 # `Ameba::Tokenizer` doesn't lex heredocs the way the parser does.
 #
-# The lines are told by the offsets within the code, as the lexer doesn't count the line
-# breaks within quoted symbols, which makes its line numbers off from there on.
+# The lines are told by the offsets within the code, as the lexer of Crystal v1.22 and below
+# doesn't count the line breaks within quoted symbols, so its line numbers are off from there on.
 #
 # NOTE: Literals within the bodies of macros aren't found, as these are lexed as plain text.
 class AmebaLS::MultilineLiterals < Crystal::Parser

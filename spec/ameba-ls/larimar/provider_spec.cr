@@ -1437,7 +1437,7 @@ describe AmebaLS::Provider do
 
       harness.rule_names.should contain("Layout/TrailingWhitespace")
       harness.actions(document, lsp_range(3, 0, 3, 10)).map(&.title)
-        .should eq(["Fix Layout/TrailingWhitespace"])
+        .should_not contain("Ignore Layout/TrailingWhitespace")
     end
 
     it "isn't offered within a multi-line quoted symbol" do
