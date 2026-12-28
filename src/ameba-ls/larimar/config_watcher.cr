@@ -73,10 +73,7 @@ module AmebaLS::ConfigWatcher
   private def watch_config_paths(paths : Array(Path)) : Nil
     paths = @watched_config_paths_mutex.synchronize do
       paths.select do |path|
-        next if path.in?(@watched_config_paths)
-        next unless directory?(path.parent)
-
-        @watched_config_paths.add?(path)
+        directory?(path.parent) && @watched_config_paths.add?(path)
       end
     end
     return if paths.empty?
