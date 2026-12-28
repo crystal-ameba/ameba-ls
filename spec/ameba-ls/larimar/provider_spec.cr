@@ -67,10 +67,21 @@ private def watched_configs(harness)
     request["params"]["registrations"].as_a.flat_map do |registration|
       registration["registerOptions"]["watchers"].as_a.map do |watcher|
         pattern = watcher["globPattern"]
+        # VS Code watches the whole directory recursively otherwise.
+        pattern["pattern"].as_s.should_not contain('/')
+
         URI.parse(pattern["baseUri"].as_s).file_path?.should_not(be_nil) / pattern["pattern"].as_s
       end
     end
   end.to_set
+end
+
+# Returns the global config files within the directories that exist.
+private def watchable_global_configs
+  Ameba::Config::Loader::DEFAULT_PATHS
+    .map(&.expand(home: true))
+    .select { |path| Dir.exists?(path.parent) }
+    .to_set
 end
 
 private def published_codes(harness)
@@ -427,9 +438,7 @@ describe AmebaLS::Provider do
 
       harness.provider.when_ready
 
-      watched_configs(harness).should eq(
-        Ameba::Config::Loader::DEFAULT_PATHS.to_a.map(&.expand(home: true)).to_set
-      )
+      watched_configs(harness).should eq(watchable_global_configs)
     end
 
     it "asks a client supporting relative patterns to watch the directories of a document, including the ones outside of the workspace" do
@@ -440,8 +449,25 @@ describe AmebaLS::Provider do
         harness.open("pp 1\n", uri)
 
         watched_configs(harness).should eq(
-          uri.file_path?.should_not(be_nil).parents.map(&./(".ameba.yml")).to_set
+          uri.file_path?.should_not(be_nil).parents.map(&./(".ameba.yml")).to_set + watchable_global_configs
         )
+      end
+    end
+
+    it "asks to watch a missing directory only once it exists" do
+      with_workspace do |uri|
+        harness = ProviderHarness.new
+        initialize_client(harness, {workspace: {didChangeWatchedFiles: {dynamicRegistration: true, relativePatternSupport: true}}})
+
+        directory = uri.file_path?.should_not(be_nil).parent / "missing"
+        document = harness.open("pp 1\n", (directory / "foo.cr").to_uri)
+
+        watched_configs(harness).should_not contain(directory / ".ameba.yml")
+
+        Dir.mkdir(directory)
+        harness.provider.on_save(document)
+
+        watched_configs(harness).should contain(directory / ".ameba.yml")
       end
     end
 
