@@ -6,7 +6,7 @@ private def with_workspace(ameba_yml = nil, &)
   dir = tmp_dir / "workspace"
   Dir.mkdir_p(dir)
   File.write(dir / "shard.yml", "name: spec\nversion: 0.0.0\n")
-  File.write(dir / ".ameba.yml", ameba_yml) if ameba_yml
+  File.write(dir / Ameba::Config::Loader::FILENAME, ameba_yml) if ameba_yml
 
   yield (dir / "subject.cr").to_uri
 ensure
@@ -308,9 +308,9 @@ describe AmebaLS::Provider do
           config_errors.call.size.should eq(1)
           message = config_errors.call.first["params"]
           message["type"].should eq(LSProtocol::MessageType::Error.value)
-          message["message"].as_s.should contain(".ameba.yml")
+          message["message"].as_s.should contain(Ameba::Config::Loader::FILENAME)
 
-          config_path = Path[uri.path].parent / ".ameba.yml"
+          config_path = Path[uri.path].parent / Ameba::Config::Loader::FILENAME
 
           File.write(config_path, "Lint/DebugCalls:\n  Enabled: false\n")
           harness.provider.on_change(document)
@@ -324,7 +324,7 @@ describe AmebaLS::Provider do
 
       it "names the .ameba.yml found in a parent directory of the shard root when reporting it" do
         with_workspace do |uri|
-          config_path = Path[uri.path].parent.parent / ".ameba.yml"
+          config_path = Path[uri.path].parent.parent / Ameba::Config::Loader::FILENAME
           File.write(config_path, "a: [\n")
 
           harness = ProviderHarness.new
@@ -342,7 +342,7 @@ describe AmebaLS::Provider do
             root = Path[uri.path].parent / name.to_s
             Dir.mkdir_p(root)
             File.write(root / "shard.yml", "name: spec\nversion: 0.0.0\n")
-            File.write(root / ".ameba.yml", "Lint/DebugCalls:\n  Enabled: false\n")
+            File.write(root / Ameba::Config::Loader::FILENAME, "Lint/DebugCalls:\n  Enabled: false\n")
 
             # Percent-encoded, the way clients send it (unlike `Path#to_uri`)
             encoded_uri = URI.new("file", path: URI.encode_path((root / "subject.cr").to_posix.to_s))
@@ -364,7 +364,7 @@ describe AmebaLS::Provider do
           root = tmp_dir / "group" / "app"
           Dir.mkdir_p(root / "src")
           File.write(root / "shard.yml", "name: app\nversion: 0.0.0\n")
-          File.write(root / ".ameba.yml", "Lint/DebugCalls:\n  Excluded:\n    - src/subject.cr\n")
+          File.write(root / Ameba::Config::Loader::FILENAME, "Lint/DebugCalls:\n  Excluded:\n    - src/subject.cr\n")
           subject_uri = (root / "src" / "subject.cr").to_uri
 
           harness = ProviderHarness.new
@@ -379,7 +379,7 @@ describe AmebaLS::Provider do
           dependency = Path[uri.path].parent / "lib" / "dependency"
           Dir.mkdir_p(dependency / "src")
           File.write(dependency / "shard.yml", "name: dependency\nversion: 0.0.0\n")
-          File.write(dependency / ".ameba.yml", "Lint/DebugCalls:\n  Excluded:\n    - src/excluded.cr\n")
+          File.write(dependency / Ameba::Config::Loader::FILENAME, "Lint/DebugCalls:\n  Excluded:\n    - src/excluded.cr\n")
           subject_uri = (dependency / "src" / "subject.cr").to_uri
           excluded_uri = (dependency / "src" / "excluded.cr").to_uri
 
@@ -397,7 +397,7 @@ describe AmebaLS::Provider do
         with_workspace do |uri|
           root = Path[uri.path].parent / "scripts"
           Dir.mkdir_p(root / "src")
-          File.write(root / ".ameba.yml", "Lint/DebugCalls:\n  Excluded:\n    - src/subject.cr\n")
+          File.write(root / Ameba::Config::Loader::FILENAME, "Lint/DebugCalls:\n  Excluded:\n    - src/subject.cr\n")
           subject_uri = (root / "src" / "subject.cr").to_uri
 
           harness = ProviderHarness.new
@@ -429,7 +429,7 @@ describe AmebaLS::Provider do
       request["method"].should eq("client/registerCapability")
       registration = request["params"]["registrations"][0]
       registration["method"].should eq("workspace/didChangeWatchedFiles")
-      registration["registerOptions"]["watchers"][0]["globPattern"].should eq("**/.ameba.yml")
+      registration["registerOptions"]["watchers"][0]["globPattern"].should eq("**/#{Ameba::Config::Loader::FILENAME}")
     end
 
     it "asks a client supporting relative patterns to watch the global config files" do
@@ -449,7 +449,7 @@ describe AmebaLS::Provider do
         harness.open("pp 1\n", uri)
 
         watched_configs(harness).should eq(
-          uri.file_path?.should_not(be_nil).parents.map(&./(".ameba.yml")).to_set + watchable_global_configs
+          uri.file_path?.should_not(be_nil).parents.map(&./(Ameba::Config::Loader::FILENAME)).to_set + watchable_global_configs
         )
       end
     end
@@ -462,12 +462,12 @@ describe AmebaLS::Provider do
         directory = uri.file_path?.should_not(be_nil).parent / "missing"
         document = harness.open("pp 1\n", (directory / "foo.cr").to_uri)
 
-        watched_configs(harness).should_not contain(directory / ".ameba.yml")
+        watched_configs(harness).should_not contain(directory / Ameba::Config::Loader::FILENAME)
 
         Dir.mkdir(directory)
         harness.provider.on_save(document)
 
-        watched_configs(harness).should contain(directory / ".ameba.yml")
+        watched_configs(harness).should contain(directory / Ameba::Config::Loader::FILENAME)
       end
     end
 
@@ -538,7 +538,7 @@ describe AmebaLS::Provider do
         harness.open("pp 1\n", uri)
         harness.rule_names(uri).should eq(["Lint/DebugCalls"])
 
-        config_path = Path[uri.path].parent / ".ameba.yml"
+        config_path = Path[uri.path].parent / Ameba::Config::Loader::FILENAME
         File.write(config_path, "Lint/DebugCalls:\n  Enabled: false\n")
         harness.controller.on_notification(watched_files_notification(config_path.to_uri))
 
@@ -551,7 +551,7 @@ describe AmebaLS::Provider do
       with_workspace do |uri|
         failing_root = Path[uri.path].parent / "failing"
         Dir.mkdir_p(failing_root)
-        File.write(failing_root / ".ameba.yml", "AmebaLSSpec/Raising:\n  Enabled: true\n")
+        File.write(failing_root / Ameba::Config::Loader::FILENAME, "AmebaLSSpec/Raising:\n  Enabled: true\n")
 
         harness = ProviderHarness.new
         # Registered first, so it gets analysed first.
@@ -559,7 +559,7 @@ describe AmebaLS::Provider do
         harness.open("pp 1\n", uri)
         harness.rule_names(uri).should eq(["Lint/DebugCalls"])
 
-        config_path = Path[uri.path].parent / ".ameba.yml"
+        config_path = Path[uri.path].parent / Ameba::Config::Loader::FILENAME
         File.write(config_path, "Lint/DebugCalls:\n  Enabled: false\n")
         harness.controller.on_notification(watched_files_notification(config_path.to_uri))
 
@@ -574,7 +574,7 @@ describe AmebaLS::Provider do
         published_count = harness.published.size
 
         global_config_path = Ameba::Config::Loader::DEFAULT_PATHS.last.expand(home: true)
-        global_config_path.basename.should_not eq(".ameba.yml")
+        global_config_path.basename.should_not eq(Ameba::Config::Loader::FILENAME)
         harness.controller.on_notification(watched_files_notification(global_config_path.to_uri))
 
         harness.published.size.should be > published_count
@@ -591,8 +591,8 @@ describe AmebaLS::Provider do
         harness.open("pp 1\n", document_uri)
         harness.rule_names(document_uri).should eq(["Lint/DebugCalls"])
 
-        File.write(root / ".ameba.yml", "Lint/DebugCalls:\n  Enabled: false\n")
-        harness.controller.on_notification(watched_files_notification((root / ".ameba.yml").to_uri))
+        File.write(root / Ameba::Config::Loader::FILENAME, "Lint/DebugCalls:\n  Enabled: false\n")
+        harness.controller.on_notification(watched_files_notification((root / Ameba::Config::Loader::FILENAME).to_uri))
 
         harness.rule_names(document_uri).should be_empty
       end
@@ -608,8 +608,8 @@ describe AmebaLS::Provider do
         published_count = harness.published.size
 
         harness.controller.on_notification(watched_files_notification(
-          (root / "other" / ".ameba.yml").to_uri,
-          (root.parent / "sibling" / ".ameba.yml").to_uri,
+          (root / "other" / Ameba::Config::Loader::FILENAME).to_uri,
+          (root.parent / "sibling" / Ameba::Config::Loader::FILENAME).to_uri,
         ))
 
         harness.published.size.should eq(published_count)
@@ -711,7 +711,7 @@ describe AmebaLS::Provider do
         document = harness.open("pp 1\n", uri)
         published_codes(harness).should eq(["Lint/DebugCalls"])
 
-        File.write(Path[uri.path].parent / ".ameba.yml", "Excluded:\n  - subject.cr\n")
+        File.write(Path[uri.path].parent / Ameba::Config::Loader::FILENAME, "Excluded:\n  - subject.cr\n")
         harness.provider.on_change(document)
 
         published_codes(harness).should be_empty
