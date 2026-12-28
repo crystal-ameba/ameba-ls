@@ -67,7 +67,10 @@ private def watched_configs(harness)
     request["params"]["registrations"].as_a.flat_map do |registration|
       registration["registerOptions"]["watchers"].as_a.map do |watcher|
         pattern = watcher["globPattern"]
-        URI.parse(pattern["baseUri"].as_s).file_path?.should_not(be_nil) / pattern["pattern"].as_s
+        directory = URI.parse(pattern["baseUri"].as_s).file_path?.should_not(be_nil)
+
+        # Patterns use forward slashes, also on Windows.
+        (directory / pattern["pattern"].as_s).normalize
       end
     end
   end.to_set
