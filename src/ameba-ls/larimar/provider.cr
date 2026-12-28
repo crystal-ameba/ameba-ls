@@ -18,6 +18,10 @@ class AmebaLS::Provider < Larimar::Provider
     Lint/Formatting
   ]
 
+  # The documents last analysed with `RULES_DISABLED`, which might have issues
+  # to fix not listed in `@diagnostics`. Shares the lock with `@diagnostics`.
+  @partially_analysed = Set(URI).new
+
   # Documents are handled in parallel, while this hash is shared between all of them.
   @diagnostics = Hash(URI, Array(IssueDiagnostic)).new
   @diagnostics_mutex = Mutex.new
@@ -63,6 +67,7 @@ class AmebaLS::Provider < Larimar::Provider
   def on_close(document : Larimar::TextDocument) : Nil
     @diagnostics_mutex.synchronize do
       @diagnostics.delete(document.uri)
+      @partially_analysed.delete(document.uri)
     end
     publish_empty_diagnostics(document)
   end
@@ -73,9 +78,37 @@ class AmebaLS::Provider < Larimar::Provider
     # Whatever happens below, the previous issues no longer match the document.
     @diagnostics_mutex.synchronize do
       @diagnostics.delete(document.uri)
+      @partially_analysed.delete(document.uri)
     end
 
     watch_configs_of(document_path)
+
+    begin
+      diagnostics = analyse(document, document.to_s, disabled_rules)
+    rescue ex
+      # The previous diagnostics are gone already, so they shouldn't stay on the client either.
+      publish_empty_diagnostics(document)
+      raise ex
+    end
+
+    unless diagnostics
+      publish_empty_diagnostics(document)
+      return
+    end
+
+    @diagnostics_mutex.synchronize do
+      @diagnostics[document.uri] = diagnostics
+      @partially_analysed << document.uri if disabled_rules
+    end
+
+    publish_diagnostics(document, diagnostics)
+  end
+
+  # Returns the diagnostics of the *code* of the *document*, or `nil` if it's not
+  # a file selected by the config. Reads only the URI and the position encoding of the
+  # *document*, which never change, so it doesn't need to hold its lock.
+  private def analyse(document : Larimar::TextDocument, code : String, disabled_rules = nil) : Array(IssueDiagnostic)?
+    return unless (document_path = document.uri.file_path?)
 
     root = project_root(document_path)
     config = load_config(root)
@@ -85,12 +118,11 @@ class AmebaLS::Provider < Larimar::Provider
         source: document_path.to_s,
         root: root.to_s,
       ))
-      publish_empty_diagnostics(document)
       return
     end
 
     source = Ameba::Source.new(
-      document.to_s,
+      code,
       document_path,
       document_path.relative_to(root),
     )
@@ -114,20 +146,9 @@ class AmebaLS::Provider < Larimar::Provider
       root: root.to_s,
     ))
 
-    begin
-      Ameba::Runner.new(config).run
-    rescue ex
-      # The previous diagnostics are gone already, so they shouldn't stay on the client either.
-      publish_empty_diagnostics(document)
-      raise ex
-    end
+    Ameba::Runner.new(config).run
 
-    diagnostics = formatter.diagnostics
-    @diagnostics_mutex.synchronize do
-      @diagnostics[document.uri] = diagnostics
-    end
-
-    publish_diagnostics(document, diagnostics)
+    formatter.diagnostics
   end
 
   # Globs are validated upfront, yet `File.match?` still raises once
@@ -265,6 +286,15 @@ class AmebaLS::Provider < Larimar::Provider
     end
 
     fixes.concat(ignores)
+
+    # Applies to the whole document, so it's offered regardless of the requested range.
+    if fix_all_offered?(document, diagnostics)
+      fixes << fix_all_code_action(
+        data: code_action_data(document, fix_all: true),
+      )
+    end
+
+    fixes
   end
 
   # ameba:disable Metrics/CyclomaticComplexity
@@ -278,17 +308,29 @@ class AmebaLS::Provider < Larimar::Provider
                   (document_uri_string = data["uri"]?.try(&.as_s?)) &&
                   (document_uri = URI.parse(document_uri_string)) &&
                   (document = controller.document?(document_uri)) &&
-                  (diagnostic = code_action.diagnostics.try(&.first?)) &&
                   (version = data["version"]?.try(&.as_i?))
 
     ignore = data["ignore"]?.try(&.as_bool?) || false
+    fix_all = data["fix_all"]?.try(&.as_bool?) || false
 
     # Only reads the document, so it doesn't block other readers.
     document.mutex.read do
       # The document has changed since the action was offered,
-      # hence the issue it was offered for might not be there anymore.
+      # hence the issues it was offered for might not be there anymore.
       next unless version == document.version
+
+      if fix_all
+        next unless (diagnostics = complete_diagnostics_for(document))
+
+        text_edits, fixed = fix_all_edits(document, diagnostics)
+        next fix_all_code_action(
+          diagnostics: fixed.map(&.diagnostic),
+          edit: workspace_edit(document, text_edits),
+        )
+      end
+
       next unless (diagnostics = diagnostics_for(document_uri))
+      next unless (diagnostic = code_action.diagnostics.try(&.first?))
       next unless (issue = diagnostics.find(&.matches?(diagnostic)).try(&.issue))
 
       if ignore
@@ -305,14 +347,33 @@ class AmebaLS::Provider < Larimar::Provider
     end
   end
 
+  # Returns the diagnostics of the *document* by all of the rules, analysing it again
+  # if they're missing the ones of `RULES_DISABLED`, having been analysed after its change.
+  private def complete_diagnostics_for(document) : Array(IssueDiagnostic)?
+    diagnostics, partial = @diagnostics_mutex.synchronize do
+      {@diagnostics[document.uri]?, document.uri.in?(@partially_analysed)}
+    end
+
+    partial ? analyse(document, document.to_s) : diagnostics
+  end
+
+  # Returns `true` if the document has any issue to fix, as far as its *diagnostics*
+  # tell, or if it might have one, having been analysed with `RULES_DISABLED`,
+  # all of which are correctable.
+  private def fix_all_offered?(document, diagnostics : Array(IssueDiagnostic)) : Bool
+    diagnostics.any? { |entry| fixable?(entry.issue) } ||
+      @diagnostics_mutex.synchronize { document.uri.in?(@partially_analysed) }
+  end
+
   # Returns the data `#resolve_code_action` looks up the document
   # of the action by, along with the version it was offered for.
-  private def code_action_data(document, ignore = false) : JSON::Any
+  private def code_action_data(document, ignore = false, fix_all = false) : JSON::Any
     data = {
       "uri"     => JSON::Any.new(document.uri.to_s),
       "version" => JSON::Any.new(document.version),
     }
     data["ignore"] = JSON::Any.new(true) if ignore
+    data["fix_all"] = JSON::Any.new(true) if fix_all
 
     JSON::Any.new(data)
   end
@@ -337,6 +398,19 @@ class AmebaLS::Provider < Larimar::Provider
       title: "Ignore #{issue.rule.name}",
       diagnostics: [diagnostic],
       kind: :quick_fix,
+      data: data,
+      edit: edit,
+    )
+  end
+
+  # Returns the action fixing all of the fixable issues of a document, offered with
+  # either *data* to resolve it by, or resolved already with an *edit* fixing the
+  # issues of the given *diagnostics*.
+  private def fix_all_code_action(*, diagnostics = nil, data = nil, edit = nil) : LSProtocol::CodeAction
+    LSProtocol::CodeAction.new(
+      title: "Fix all auto-correctable issues",
+      diagnostics: diagnostics,
+      kind: :source_fix_all,
       data: data,
       edit: edit,
     )
