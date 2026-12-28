@@ -73,6 +73,18 @@ private def watched_configs(harness)
   end.to_set
 end
 
+# Returns the directories the client was asked to watch with relative patterns, along with the patterns.
+private def watched_patterns(harness)
+  registrations(harness).flat_map do |request|
+    request["params"]["registrations"].as_a.flat_map do |registration|
+      registration["registerOptions"]["watchers"].as_a.map do |watcher|
+        pattern = watcher["globPattern"]
+        {URI.parse(pattern["baseUri"].as_s).file_path?.should_not(be_nil), pattern["pattern"].as_s}
+      end
+    end
+  end
+end
+
 private def published_codes(harness)
   harness.published.last["params"]["diagnostics"].as_a.map(&.["code"].as_s)
 end
@@ -443,6 +455,33 @@ describe AmebaLS::Provider do
           uri.file_path?.should_not(be_nil).parents.map(&./(".ameba.yml")).to_set
         )
       end
+    end
+
+    it "asks to watch the config files of missing directories from their nearest existing parent" do
+      with_workspace do |uri|
+        harness = ProviderHarness.new
+        initialize_client(harness, {workspace: {didChangeWatchedFiles: {dynamicRegistration: true, relativePatternSupport: true}}})
+
+        root = uri.file_path?.should_not(be_nil).parent
+        harness.open("pp 1\n", (root / "missing" / "nested" / "foo.cr").to_uri)
+
+        patterns = watched_patterns(harness)
+        patterns.each { |(directory, _)| Dir.exists?(directory).should be_true }
+        patterns.select { |(directory, _)| directory == root }.map(&.last).should eq([
+          ".ameba.yml",
+          "missing/.ameba.yml",
+          "missing/nested/.ameba.yml",
+        ])
+      end
+    end
+
+    it "asks to watch the global config files from existing directories only" do
+      harness = ProviderHarness.new
+      initialize_client(harness, {workspace: {didChangeWatchedFiles: {dynamicRegistration: true, relativePatternSupport: true}}})
+
+      harness.provider.when_ready
+
+      watched_patterns(harness).each { |(directory, _)| Dir.exists?(directory).should be_true }
     end
 
     it "asks to watch each directory only once" do

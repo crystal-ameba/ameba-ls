@@ -65,6 +65,10 @@ module AmebaLS::ConfigWatcher
   end
 
   # Registers watchers of the given config files, unless they're watched already.
+  #
+  # Clients might be unable to watch a missing directory (Neovim reports an error),
+  # so the files are watched from their nearest existing one, which also lets
+  # the client notice them being created later on, along with their directories.
   private def watch_config_paths(paths : Array(Path)) : Nil
     paths = @watched_config_paths_mutex.synchronize do
       paths.select { |path| @watched_config_paths.add?(path) }
@@ -72,13 +76,27 @@ module AmebaLS::ConfigWatcher
     return if paths.empty?
 
     register_config_watchers(paths.map do |path|
+      directory = nearest_directory(path)
+
       LSProtocol::FileSystemWatcher.new(
         glob_pattern: LSProtocol::RelativePattern.new(
-          base_uri: path.parent.to_file_uri,
-          pattern: path.basename,
+          base_uri: directory.to_file_uri,
+          pattern: path.relative_to(directory).to_posix.to_s,
         ),
       )
     end)
+  end
+
+  # Returns the nearest existing directory containing *path*, or its parent if there's none.
+  private def nearest_directory(path : Path) : Path
+    path.parents.reverse_each.find { |directory| directory?(directory) } || path.parent
+  end
+
+  # Returns `true` if there's a directory at *path*, as far as it's permitted to tell.
+  private def directory?(path : Path) : Bool
+    Dir.exists?(path)
+  rescue File::Error
+    false
   end
 
   private def register_config_watchers(watchers : Array(LSProtocol::FileSystemWatcher)) : Nil
