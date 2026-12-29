@@ -98,7 +98,7 @@ private def with_spec_file(&)
     Dir.mkdir_p(path.parent)
     File.write(path, "puts 1\n")
 
-    yield path.to_uri, path
+    yield path.to_uri
   end
 end
 
@@ -1089,11 +1089,26 @@ describe AmebaLS::Provider do
 
       apply_edits(document, harness.resolve(action)).should eq(corrector.process)
     end
+
+    it "isn't resolved for an issue that can't be corrected" do
+      harness = ProviderHarness.new
+      document = harness.document("foo\n")
+      harness.stub_diagnostics(document.uri, [stub_diagnostic])
+
+      ignore = harness.actions(document, lsp_range(0, 0, 0, 0)).first
+      fix = LSProtocol::CodeAction.new(
+        title: "Fix Layout/TrailingWhitespace",
+        diagnostics: ignore.diagnostics,
+        data: JSON::Any.new(ignore.data.should_not(be_nil).as_h.reject("ignore")),
+      )
+
+      harness.provider.resolve_code_action(fix, nil).should be_nil
+    end
   end
 
   describe "Lint/SpecFilename" do
     it "is reported for spec files without the `_spec` suffix" do
-      with_spec_file do |uri, _path|
+      with_spec_file do |uri|
         harness = ProviderHarness.new
         harness.open("puts 1\n", uri)
 
@@ -1102,31 +1117,12 @@ describe AmebaLS::Provider do
     end
 
     it "only offers to ignore the issue" do
-      with_spec_file do |uri, _path|
+      with_spec_file do |uri|
         harness = ProviderHarness.new
         document = harness.open("puts 1\n", uri)
 
         harness.actions(document, lsp_range(0, 0, 0, 0)).map(&.title)
           .should eq(["Ignore Lint/SpecFilename"])
-      end
-    end
-
-    it "doesn't rename the file when resolving a fix action" do
-      with_spec_file do |uri, path|
-        harness = ProviderHarness.new
-        document = harness.open("puts 1\n", uri)
-
-        ignore = harness.actions(document, lsp_range(0, 0, 0, 0)).first
-        fix = LSProtocol::CodeAction.new(
-          title: "Fix Lint/SpecFilename",
-          diagnostics: ignore.diagnostics,
-          data: JSON::Any.new(ignore.data.should_not(be_nil).as_h.reject("ignore")),
-        )
-
-        harness.provider.resolve_code_action(fix, nil).should be_nil
-
-        File.exists?(path).should be_true
-        File.exists?(path.sibling("foo_spec.cr")).should be_false
       end
     end
   end

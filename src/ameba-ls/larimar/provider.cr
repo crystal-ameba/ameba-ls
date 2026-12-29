@@ -250,7 +250,7 @@ class AmebaLS::Provider < Larimar::Provider
 
       next unless diagnostic.range.overlaps?(range)
 
-      if fixable?(issue)
+      if issue.correctable?
         fixes << fix_code_action(issue, diagnostic,
           data: code_action_data(document),
         )
