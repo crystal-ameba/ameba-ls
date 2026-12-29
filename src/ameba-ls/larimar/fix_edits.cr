@@ -1,15 +1,8 @@
 # Builds the edits fixing an issue with the correction its rule provides.
 module AmebaLS::FixEdits
-  # `Lint/SpecFilename` renames the file on disk from within its correction block,
-  # instead of scheduling an edit, so it must never run while resolving a code action.
-  private def fixable?(issue : Ameba::Issue) : Bool
-    issue.correctable? &&
-      !issue.rule.is_a?(Ameba::Rule::Lint::SpecFilename)
-  end
-
   # Returns the edits fixing the *issue* within *document*, or `nil` if it can't be fixed.
   private def fix_edits(document, issue : Ameba::Issue) : Array(LSProtocol::TextEdit)?
-    return unless fixable?(issue)
+    return unless issue.correctable?
 
     corrector = Ameba::Source::Corrector.new(document.to_s)
     issue.correct(corrector)
